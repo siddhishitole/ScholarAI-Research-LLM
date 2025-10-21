@@ -1,168 +1,262 @@
-# ScholarAI-Research-LLM
+# Pipeline Overview
 
+This project implements a full RAG‑style research assistant:
 
-# 🧠 research-llm
+1. **`train_pipeline.py`** — end‑to‑end training:  
+   - PDF ingestion  
+   - SQLite staging  
+   - T5 summarization & fine‑tuning  
+   - “Lite” dataset creation  
+   - LLaMA fine‑tuning  
 
-This document provides a complete overview of the `research-llm` pipeline, including the purpose of the project, its structure, and an in-depth explanation of every file and function.
+2. **`rag_pipeline.py`** — interactive RAG chatbot:  
+   - ChromaDB vector store  
+   - LangChain RetrieverQA  
+   - Fine‑tuned LLaMA generation  
+
+3. **`test_rag.py`** — automated test suite for your RAG chatbot.
+
+All scripts assume your code lives under `C:\codes\…`.
 
 ---
 
-## 📖 What is `research-llm`?
+## Folder Structure
+pipeline_project/ 
 
-`research-llm` is a comprehensive Retrieval-Augmented Generation (RAG) pipeline developed to convert research papers affiliated with Syracuse University into a searchable knowledge base. It uses NLP techniques (summarization, QLoRA fine-tuning) and vector databases (ChromaDB) to enable a chatbot to answer user queries based on institutional research.
+├── train_pipeline.py
+
+├── rag_pipeline.py
+
+├── test_rag.py
+
+├── migrate_sqlite_to_chromadb.py
+
+├── pdfs.py
+
+├── pdf_pre.py
+
+├── model.py
+
+├── llama_model.py
+
+├── database_handler.py
+
+├── data_pre.py
+
+└── (optional helper scripts)
+
+
+- **`train_pipeline.py`**  
+  Orchestrates data ingestion, summarization, and model fine‑tuning in one shot.
+
+- **`rag_pipeline.py`**  
+  Loads ChromaDB + LangChain + LLaMA to serve an interactive chatbot.
+
+- **`test_rag.py`**  
+  Runs a list of test questions through your RAG chain and logs outputs.
+
+- **`migrate_sqlite_to_chromadb.py`**  
+  One‑time migration of all SQLite data into ChromaDB.
+
+- **`pdfs.py`** / **`pdf_pre.py`**  
+  Download, extract, and clean PDF text.
+
+- **`model.py`**  
+  T5 summarization & fine‑tuning utilities.
+
+- **`llama_model.py`**  
+  LLaMA fine‑tuning utilities.
+
+- **`database_handler.py`**  
+  SQLite schema & CRUD helpers.
+
+- **`data_pre.py`**  
+  Text‑to‑T5 preprocessing helper.
 
 ---
 
-## 📊 Project Structure (Visual Overview)
+# Detailed File and Function Documentation
+
+## 1. train_pipeline.py
+
+### Purpose  
+Runs the full data → model training loop:
+
+1. **Download PDFs** (from your merged CSV)  
+2. **Extract & ingest** into SQLite  
+3. **Summarize** with T5 and update DB  
+4. **Fine‑tune T5** on `(full_text → summary)`  
+5. **Create lite DB/pickle/CSV**  
+6. **Fine‑tune LLaMA** on `(input_text → target_text)`
+
+### Key Functions  
+- **`download_pdfs()`**  
+- **`process_pdfs_into_sqlite()`**  
+- **`generate_summaries_and_finetune_t5()`**  
+- **`create_lite_and_finetune_llama()`**
+
+Each step is checkpoint‑aware and resumes from the latest checkpoint.
+
+---
+
+## 2. rag_pipeline.py
+
+### Purpose  
+Serves an interactive Retrieval‑Augmented Generation chatbot:
+
+1. Loads ChromaDB (persisted vector store)  
+2. Uses Sentence‑Transformers embeddings  
+3. Instantiates a LangChain `RetrievalQA` chain  
+4. Wraps your fine‑tuned LLaMA in a HuggingFacePipeline  
+5. Provides a REPL chat loop
+
+### Key Sections  
+- **Configuration** (paths, model names, device)  
+- **Retriever instantiation**  
+- **LLM loading & pipeline**  
+- **`RetrievalQA.from_chain_type(...)`**  
+- **`chat()`** loop
+
+---
+
+## 3. test_rag.py
+
+### Purpose  
+Executes a predefined list of questions against your RAG pipeline and logs results:
+
+- **`TEST_QUESTIONS`** array  
+- **`log_entry()`** writes to CSV  
+- **`if __name__ == "__main__":`** iterates, runs `qa.run(...)`, logs
+
+---
+
+## 4. migrate_sqlite_to_chromadb.py
+
+### Purpose  
+One‑time migration of your SQLite tables into ChromaDB:
+
+- Fetches `works` and `research_info`  
+- Chunks long texts with `RecursiveCharacterTextSplitter`  
+- Embeds with Sentence‑Transformers (`all-MiniLM-L6-v2`)  
+- Adds documents to Chroma collection and persists
+
+---
+
+## 5. pdfs.py & pdf_pre.py
+
+- **`pdfs.py`**: Downloads PDFs from a CSV.  
+- **`pdf_pre.py`**:  
+  - `extract_text_from_pdf(file_path)`  
+  - `clean_text(text)`  
+  - `extract_research_info_from_pdf(file_path)`
+
+---
+
+## 6. model.py
+
+### Purpose  
+T5 summarization & fine‑tuning helpers:
+
+- `summarize_text(text, idx=None, total=None)`  
+- `fine_tune_t5_on_papers(dataset, output_dir)`
+
+Supports resuming from the latest checkpoint.
+
+---
+
+## 7. llama_model.py
+
+### Purpose  
+LLaMA fine‑tuning helpers:
+
+- `fine_tune_llama_on_papers(dataset, output_dir)`  
+  - Masks prompt tokens, computes loss only on summary tokens  
+  - Resumes from checkpoint
+
+- `clear_memory()`
+
+---
+
+## 8. database_handler.py
+
+CRUD operations for SQLite:
+
+- `setup_database()`, `setup_research_info_table()`  
+- `insert_work(...)`, `remove_duplicates()`, `fetch_unsummarized_works()`  
+- `update_summary(work_id, summary)`  
+- `insert_research_info(...)`, `fetch_research_info()`  
+- `count_entries_in_table()`, `check_missing_files_in_db(...)`
+
+---
+
+## 9. data_pre.py
+
+- `preprocess_text_for_t5(text, model_name="t5-small")`
+
+---
+
+# Dependency Diagram
+
+
+- **`train_pipeline.py`**  
+  Orchestrates data ingestion, summarization, and model fine‑tuning in one shot.
+
+- **`rag_pipeline.py`**  
+  Loads ChromaDB + LangChain + LLaMA to serve an interactive chatbot.
+
+- **`test_rag.py`**  
+  Runs a list of test questions through your RAG chain and logs outputs.
+
+- **`migrate_sqlite_to_chromadb.py`**  
+  One‑time migration of all SQLite data into ChromaDB.
+
+- **`pdfs.py`** / **`pdf_pre.py`**  
+  Download, extract, and clean PDF text.
+
+- **`model.py`**  
+  T5 summarization & fine‑tuning utilities.
+
+- **`llama_model.py`**  
+  LLaMA fine‑tuning utilities.
+
+- **`database_handler.py`**  
+  SQLite schema & CRUD helpers.
+
+- **`data_pre.py`**  
+  Text‑to‑T5 preprocessing helper.
+
+---
+
+# Dependency & Pipeline Flowchart
 
 ```mermaid
-graph  TD
+flowchart LR
+    subgraph Training Pipeline
+      A[train_pipeline.py]
+    end
 
-A["CSV  files  and  PDF  URLs"] --> B["pdfs.py: download_pdfs"]
+    subgraph RAG Service
+      B[rag_pipeline.py]
+      C[test_rag.py]
+    end
 
-B  --> C["ingest_pdf_fulltext.py: creates  works  table"]
+    subgraph Helpers
+      D[migrate_sqlite_to_chromadb.py]
+      E[pdfs.py] & F[pdf_pre.py]
+      G[model.py] & H[llama_model.py]
+      I[database_handler.py] & J[data_pre.py]
+    end
 
-B  --> D["ingest_pdf_metadata.py  and  csv_handler.py: creates  research_info  table"]
+    A --> I
+    A --> E
+    A --> F
+    A --> G
+    A --> H
 
-D  --> E["clean_db.py: normalize  names  and  titles"]
+    B --> D
+    B --> G
+    B --> H
 
-C  --> F["summarize_works.py: T5  model  generates  summaries"]
-
-D  --> G["llama_data_formatter.py: generate  QA  pairs"]
-
-G  --> H["fine_tune_llama_rag.py: fine-tune  LLaMA  (QLoRA)"]
-
-E  --> I["migrate_to_chromadb.py: inserts  paper_metadata"]
-
-F  --> J["migrate_to_chromadb.py: inserts  paper_summaries"]
+    C --> B
 
 
-```
-
----
-
-## 🔍 File-by-File, Function-by-Function Breakdown
-
-### `run_pipeline.py`
-**Purpose**: Orchestrates the end-to-end pipeline.
-- `main()`: Executes every stage in order, handling exceptions and cleanup.
-- `ingest_pdf_metadata()`: Inserts extracted metadata from PDFs into the `research_info` table.
-
-### `pdfs.py`
-**Purpose**: Downloads research papers from `pdf_url` in CSV files.
-- `main()`: Iterates through rows, fetches and saves PDFs using `requests`, handles errors.
-
-### `ingest_pdf_fulltext.py`
-**Purpose**: Reads PDF content and stores it into the `works` table.
-- `main()`: Processes all files in `download_pdfs`, skips corrupt/duplicate files.
-- `work_exists(file_name, conn)`: Checks for duplicate entries.
-
-### `csv_handler.py`
-**Purpose**: Reads multiple CSVs and loads metadata into `research_info`.
-- `combine_csvs()`: Normalizes column names and merges multiple CSVs.
-- `populate_research_info_from_csv()`: Inserts the cleaned metadata into the database.
-
-### `clean_db.py`
-**Purpose**: Cleans junk data in `research_info` using parsed full text.
-- `clean(txt)`: Strips non-ASCII and whitespace.
-- `looks_dummy_title()` / `looks_dummy_name()`: Identifies poor quality data.
-- `parse_from_fulltext(txt)`: Extracts structured fields (title, DOI, date).
-- `main()`: Iterates through rows, applies fixes, and updates the database.
-
-### `database_handler.py`
-**Purpose**: Helper functions for SQLite access.
-- `insert_work(file_name, full_text)`: Adds a row to `works`.
-- `fetch_unsummarized_works(limit)`: Selects works needing summaries.
-- `update_summary(work_id, summary)`: Updates summary and status.
-- `close_connection()`: Safe placeholder.
-
-### `pdf_pre.py`
-**Purpose**: Extracts raw text and metadata from a PDF.
-- `extract_raw_text_from_pdf()`: Reads all pages via PyPDF2.
-- `clean_text()`: Cleans up formatting.
-- `extract_research_info_from_pdf()`: Extracts title/authors/info heuristically.
-
-### `model.py`
-**Purpose**: Loads or fine-tunes a `t5-small` model for summarization.
-- `load_t5_model()`: Caches model/tokenizer.
-- `clear_memory()`: Clears GPU memory.
-- `summarize_text(text)`: Summarizes a paper.
-- `fine_tune_t5_on_papers(df, output_dir)`: Fine-tunes T5 and saves artifacts.
-
-### `summarize_works.py`
-**Purpose**: Applies T5 to all unsummarized entries.
-- `main(limit)`: Loops through all `works` entries and updates `summary` field.
-
-### `llama_data_formatter.py`
-**Purpose**: Builds question-answer pairs from metadata.
-- `generate_qa_pairs()`: Generates 4 QA entries per row; stores as pickle.
-
-### `fine_tune_llama_rag.py`
-**Purpose**: Fine-tunes 4-bit LLaMA using LoRA on QA pairs.
-- `load_llama_model()`: Loads quantized model + tokenizer.
-- `fine_tune_llama_on_papers(df)`: Prepares dataset, masks prompts, trains and saves model.
-
-### `migrate_to_chromadb.py`
-**Purpose**: Inserts all summaries + metadata into ChromaDB collections.
-- `_safe(x)`: Cleans null values.
-- `migrate_metadata()`: Converts `research_info` into Chroma documents.
-- `migrate_summaries()`: Converts `works.summary` into Chroma documents.
-
----
-
-## ✅ Summary
-This project represents a robust AI-powered research assistant pipeline that combines:
-- PDF ingestion
-- NLP summarization
-- QA generation
-- Language model fine-tuning
-- Vector database search
-
-It enables fast, contextual querying of Syracuse University research output using modern LLMs.
-
----
-
-## ⚙️ Requirements
-Install the required dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-**Key libraries used:**
-- `torch`
-- `transformers`
-- `datasets`
-- `peft`
-- `bitsandbytes`
-- `chromadb`
-- `pandas`, `numpy`, `sqlite3`, `requests`, `PyPDF2`, `tqdm`
-
-Ensure CUDA-enabled GPU is available for model training/inference.
-
----
-
-## ▶️ How to Run
-
-1. **Prepare your environment:**
-   - Place all source CSV files in `~/Downloads/Application/`
-   - Ensure T5 and LLaMA models are accessible locally
-
-2. **Run the full pipeline:**
-
-```bash
-python run_pipeline.py
-```
-
-This will:
-- Download PDFs
-- Extract full-text
-- Populate metadata tables
-- Summarize with T5
-- Generate QA data
-- Fine-tune LLaMA using QLoRA
-- Populate ChromaDB
-
-3. **Next steps:**
-   - Run chatbot using your own interface (e.g. Gradio or Streamlit)
-   - Query ChromaDB using retrieved document contexts
